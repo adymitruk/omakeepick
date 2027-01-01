@@ -1941,6 +1941,33 @@ mod hwkey_tests {
         assert_eq!(st["touchRequired"], false);
         assert_eq!(st["quickUnlock"], true, "manual lock keeps quick unlock");
     }
+
+    #[test]
+    fn mismatched_hardware_key_serial_reports_detected_key() {
+        let env = Env::new();
+        let cfg_path = env.dir.path().join("hwkeys.json");
+        let touch_fifo = env.dir.path().join("unused.fifo");
+        write_hwkey_cfg(&cfg_path, both_slots_cfg(&touch_fifo, true));
+
+        let db = env.dir.path().join("VaultMismatch.kdbx");
+        write_kdbx4_hw(&db, "Entry", Some("pass"), [0x44u8; 32]);
+
+        let (_daemon, mut conn) = start_with_hwkey(&env, &cfg_path);
+        let reply = conn.request(
+            "unlock",
+            json!({
+                "db": db,
+                "keyfile": null,
+                "hardwareKey": {"serial": 99999999, "slot": 2},
+                "password": "pass"
+            }),
+        );
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"], "hwkey_not_found");
+        let msg = reply["message"].as_str().unwrap();
+        assert!(msg.contains("99999999"), "expected missing serial in message: {msg}");
+        assert!(msg.contains("12345678"), "expected detected serial in message: {msg}");
+    }
 }
 
 #[test]

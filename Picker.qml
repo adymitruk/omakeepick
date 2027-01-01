@@ -512,6 +512,7 @@ Item {
       return
     }
     root.draftHardwareKey = Model.nextHardwareKey(root.draftHardwareKey, root.detectedHardwareKeys)
+    root.unlockError = ""
     root.hwKeyMenuOpen = false
     root.draftPicked = true
     Qt.callLater(root.focusView)
@@ -526,6 +527,7 @@ Item {
       root.draftHardwareKey = Model.sameHardwareKey(root.draftHardwareKey, only)
         ? null
         : { serial: only.serial, slot: only.slot }
+      root.unlockError = ""
       root.draftPicked = true
       Qt.callLater(root.focusView)
     } else {
@@ -877,6 +879,31 @@ Item {
           height: passwordField.implicitHeight
         }
 
+        Text {
+          readonly property string mismatchHint: Model.hardwareKeyMismatchHint(
+            root.draftHardwareKey,
+            root.detectedHardwareKeys,
+            root.scanningHardwareKeys
+          )
+          width: parent.width
+          visible: mismatchHint !== "" && !root.hwKeyMenuOpen
+          textFormat: Text.PlainText
+          text: mismatchHint
+          color: root.errorColor
+          opacity: mismatchMouse.containsMouse ? 1 : 0.85
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+
+          MouseArea {
+            id: mismatchMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.clickHardwareKey()
+          }
+        }
+
         Column {
           width: parent.width
           visible: root.hwKeyMenuOpen && root.detectedHardwareKeys.length > 1
@@ -919,6 +946,7 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                   root.draftHardwareKey = { serial: hardwareKeyOption.modelData.serial, slot: hardwareKeyOption.modelData.slot }
+                  root.unlockError = ""
                   root.hwKeyMenuOpen = false
                   root.draftPicked = true
                   Qt.callLater(root.focusView)
@@ -1368,6 +1396,7 @@ Item {
     opacity: error !== "" || touchRequired ? 1 : 0.52
     font.family: root.fontFamily
     font.pixelSize: Style.font.bodySmall
-    elide: Text.ElideRight
+    wrapMode: error !== "" ? Text.WordWrap : Text.NoWrap
+    elide: error !== "" ? Text.ElideNone : Text.ElideRight
   }
 }

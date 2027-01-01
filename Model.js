@@ -280,6 +280,30 @@ function detectedKeyText(key) {
   return label
 }
 
+function preferredDetectedHardwareKey(selected, detected) {
+  if (!Array.isArray(detected) || detected.length === 0) return null
+  if (selected && selected.slot) {
+    for (var i = 0; i < detected.length; i++) {
+      if (detected[i].slot === selected.slot) return detected[i]
+    }
+  }
+  return detected[0]
+}
+
+function detectedSerialsSummary(selected, detected) {
+  if (!Array.isArray(detected) || detected.length === 0) return ""
+  var alt = preferredDetectedHardwareKey(selected, detected)
+  var serials = []
+  for (var i = 0; i < detected.length; i++) {
+    var s = detected[i].serial
+    if (s && serials.indexOf(s) === -1) serials.push(s)
+  }
+  if (serials.length === 1 && alt) return "[" + alt.serial + "] · Slot " + alt.slot
+  var parts = []
+  for (var j = 0; j < serials.length; j++) parts.push("[" + serials[j] + "]")
+  return parts.join(", ")
+}
+
 function hardwareKeyLabel(selected, detected, permissionDenied, scanning) {
   if (selected) {
     var match = findDetectedHardwareKey(selected, detected)
@@ -287,12 +311,29 @@ function hardwareKeyLabel(selected, detected, permissionDenied, scanning) {
     var base = selected.serial
       ? "Hardware key [" + selected.serial + "] · Slot " + selected.slot
       : "Hardware key · Slot " + selected.slot
-    return scanning ? base : base + " (not connected)"
+    if (scanning) return base
+    if (Array.isArray(detected) && detected.length > 0) {
+      var found = detectedSerialsSummary(selected, detected)
+      if (selected.serial) {
+        return "Key [" + selected.serial + "] not connected — detected " + found + " (Ctrl+Y or click to switch)"
+      }
+      return "Slot " + selected.slot + " not found — detected " + found + " (Ctrl+Y or click to switch)"
+    }
+    return base + " (not connected)"
   }
   if (permissionDenied && (!Array.isArray(detected) || detected.length === 0)) {
     return "Hardware key (permission denied)"
   }
   return "No hardware key"
+}
+
+function hardwareKeyMismatchHint(selected, detected, scanning) {
+  if (!selected || scanning) return ""
+  if (!Array.isArray(detected) || detected.length === 0) return ""
+  if (findDetectedHardwareKey(selected, detected)) return ""
+  var found = detectedSerialsSummary(selected, detected)
+  if (!found) return ""
+  return "Detected " + found + " — press Ctrl+Y or click to switch"
 }
 
 function hardwareKeySummary(selected) {
@@ -313,7 +354,8 @@ function nextHardwareKey(current, detected) {
       return null
     }
   }
-  return { serial: detected[0].serial, slot: detected[0].slot }
+  var preferred = preferredDetectedHardwareKey(current, detected)
+  return preferred ? { serial: preferred.serial, slot: preferred.slot } : { serial: detected[0].serial, slot: detected[0].slot }
 }
 
 // --------------------------------------------------------------- state
@@ -713,6 +755,7 @@ if (typeof module !== "undefined" && module.exports) {
     findDetectedHardwareKey: findDetectedHardwareKey,
     detectedKeyText: detectedKeyText,
     hardwareKeyLabel: hardwareKeyLabel,
+    hardwareKeyMismatchHint: hardwareKeyMismatchHint,
     hardwareKeySummary: hardwareKeySummary,
     nextHardwareKey: nextHardwareKey,
     normalizeEntry: normalizeEntry,

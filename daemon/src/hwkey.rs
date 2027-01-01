@@ -577,12 +577,28 @@ fn discover_usb() -> DiscoveryResult {
     result
 }
 
+fn not_found_message(spec: HwKeySpec, seen_serials: &[u32]) -> String {
+    let mut others: Vec<u32> =
+        seen_serials.iter().copied().filter(|&s| s != 0 && Some(s) != spec.serial).collect();
+    others.sort_unstable();
+    others.dedup();
+    match spec.serial {
+        Some(wanted) if !others.is_empty() => {
+            let list = others.iter().map(|s| format!("[{s}]")).collect::<Vec<_>>().join(", ");
+            format!("Hardware key [{wanted}] is not connected (detected {list}; switch key to unlock)")
+        }
+        Some(wanted) => format!("Hardware key [{wanted}] is not connected"),
+        None => "No hardware key is connected".into(),
+    }
+}
+
 fn challenge_usb(
     spec: HwKeySpec,
     challenge: &[u8],
     may_block: bool,
     cancel: &AtomicBool,
     on_touch: &mut impl FnMut(),
+    seen_serials: &mut Vec<u32>,
 ) -> Result<(u32, Zeroizing<[u8; HMAC_LEN]>), HwKeyError> {
     let devices = nusb::MaybeFuture::wait(nusb::list_devices())
         .map_err(|e| HwKeyError::Device(format!("Cannot list USB devices: {e}")))?;
@@ -611,6 +627,7 @@ fn challenge_usb(
         if serial == 0 {
             continue;
         }
+        seen_serials.push(serial);
         if let Some(wanted) = spec.serial {
             if serial == wanted {
                 matched = Some((serial, transport));
@@ -639,10 +656,7 @@ fn challenge_usb(
                 "Permission denied opening hardware key (check udev rules)".into(),
             ));
         }
-        return Err(HwKeyError::NotFound(match spec.serial {
-            Some(s) => format!("Hardware key {s} is not connected"),
-            None => "No hardware key is connected".into(),
-        }));
+        return Err(HwKeyError::NotFound(not_found_message(spec, seen_serials)));
     };
 
     let response = perform_hid_hmac(&mut transport, spec.slot, challenge, may_block, cancel, on_touch)?;
@@ -1066,12 +1080,13 @@ mod pcsc {
         may_block: bool,
         cancel: &AtomicBool,
         on_touch: &mut impl FnMut(),
+        seen_serials: &mut Vec<u32>,
     ) -> Result<(u32, Zeroizing<[u8; HMAC_LEN]>), HwKeyError> {
         let Some(lib) = PcscLib::load() else {
-            return Err(HwKeyError::NotFound("Hardware key is not connected".into()));
+            return Err(HwKeyError::NotFound(not_found_message(spec, seen_serials)));
         };
         let Some(ctx) = Context::new(&lib) else {
-            return Err(HwKeyError::NotFound("Hardware key is not connected".into()));
+            return Err(HwKeyError::NotFound(not_found_message(spec, seen_serials)));
         };
         let deadline = if may_block { Instant::now() + PCSC_POLL_WINDOW } else { Instant::now() };
         let mut notified = false;
@@ -1084,6 +1099,9 @@ mod pcsc {
             for reader in readers {
                 let Some(mut card) = ctx.connect(&reader) else { continue };
                 let Some((aid, serial)) = select_and_serial(&mut card) else { continue };
+                if serial != 0 {
+                    seen_serials.push(serial);
+                }
                 if let Some(wanted) = spec.serial
                     && serial != wanted
                 {
@@ -1119,10 +1137,7 @@ mod pcsc {
                 return Ok(pair);
             }
             if !may_block || Instant::now() >= deadline {
-                return Err(HwKeyError::NotFound(match spec.serial {
-                    Some(s) => format!("Hardware key {s} is not connected"),
-                    None => "No hardware key is connected".into(),
-                }));
+                return Err(HwKeyError::NotFound(not_found_message(spec, seen_serials)));
             }
             std::thread::sleep(PCSC_POLL_INTERVAL);
         }
@@ -1280,6 +1295,8 @@ mod test_provider {
         let keys = load()?;
         let present: Vec<VirtualKey> = keys.into_iter().filter(|k| k.present).collect();
         let permission_denied = present.iter().any(|k| k.permission_denied);
+        let seen_serials: Vec<u32> =
+            present.iter().filter(|k| !k.permission_denied && k.serial != 0).map(|k| k.serial).collect();
         let matching: Vec<VirtualKey> = present
             .into_iter()
             .filter(|k| !k.permission_denied && k.slot == spec.slot)
@@ -1291,10 +1308,7 @@ mod test_provider {
                     "Permission denied opening hardware key (check udev rules)".into(),
                 ))
             } else {
-                Err(HwKeyError::NotFound(match spec.serial {
-                    Some(s) => format!("Hardware key {s} is not connected"),
-                    None => "No hardware key is connected".into(),
-                }))
+                Err(HwKeyError::NotFound(not_found_message(spec, &seen_serials)))
             });
         }
         if matching.len() > 1 {
@@ -1361,9 +1375,10 @@ pub fn challenge(
     if let Some(res) = test_provider::challenge(spec, challenge_bytes, may_block, cancel, &mut on_touch) {
         return res;
     }
-    match challenge_usb(spec, challenge_bytes, may_block, cancel, &mut on_touch) {
+    let mut seen_serials = Vec::new();
+    match challenge_usb(spec, challenge_bytes, may_block, cancel, &mut on_touch, &mut seen_serials) {
         Err(HwKeyError::NotFound(_)) => {
-            pcsc::challenge(spec, challenge_bytes, may_block, cancel, &mut on_touch)
+            pcsc::challenge(spec, challenge_bytes, may_block, cancel, &mut on_touch, &mut seen_serials)
         }
         other => other,
     }
@@ -1610,5 +1625,28 @@ mod tests {
         assert!(HwKeySpec { serial: None, slot: 1 }.validate().is_ok());
         assert!(HwKeySpec { serial: Some(1), slot: 2 }.validate().is_ok());
         assert!(HwKeySpec { serial: None, slot: 3 }.validate().is_err());
+    }
+
+    #[test]
+    fn not_found_message_reports_detected_serials() {
+        assert_eq!(
+            not_found_message(HwKeySpec { serial: None, slot: 2 }, &[]),
+            "No hardware key is connected"
+        );
+        assert_eq!(
+            not_found_message(HwKeySpec { serial: Some(11336628), slot: 2 }, &[]),
+            "Hardware key [11336628] is not connected"
+        );
+        assert_eq!(
+            not_found_message(HwKeySpec { serial: Some(11336628), slot: 2 }, &[22222222]),
+            "Hardware key [11336628] is not connected (detected [22222222]; switch key to unlock)"
+        );
+        assert_eq!(
+            not_found_message(
+                HwKeySpec { serial: Some(11336628), slot: 2 },
+                &[33333333, 0, 22222222, 22222222, 11336628]
+            ),
+            "Hardware key [11336628] is not connected (detected [22222222], [33333333]; switch key to unlock)"
+        );
     }
 }

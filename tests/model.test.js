@@ -393,14 +393,33 @@ test("hardware key helpers normalize, label and cycle slots", () => {
   assert.equal(Model.hardwareKeyLabel(null, detected, false, false), "No hardware key")
   assert.equal(Model.hardwareKeyLabel(null, [], true, false), "Hardware key (permission denied)")
   assert.equal(Model.hardwareKeyLabel({ serial: 12345678, slot: 2 }, detected, false, false), "YubiKey 5 [12345678] · Slot 2 · Touch")
-  assert.equal(Model.hardwareKeyLabel({ serial: 999, slot: 1 }, detected, false, false), "Hardware key [999] · Slot 1 (not connected)")
+  assert.equal(
+    Model.hardwareKeyLabel({ serial: 999, slot: 2 }, detected, false, false),
+    "Key [999] not connected — detected [12345678] · Slot 2 (Ctrl+Y or click to switch)"
+  )
+  assert.equal(
+    Model.hardwareKeyLabel({ serial: 999, slot: 1 }, [], false, false),
+    "Hardware key [999] · Slot 1 (not connected)"
+  )
   assert.equal(Model.hardwareKeyLabel({ serial: 999, slot: 1 }, detected, false, true), "Hardware key [999] · Slot 1")
+  assert.equal(
+    Model.hardwareKeyMismatchHint({ serial: 999, slot: 2 }, detected, false),
+    "Detected [12345678] · Slot 2 — press Ctrl+Y or click to switch"
+  )
+  assert.equal(Model.hardwareKeyMismatchHint({ serial: 12345678, slot: 2 }, detected, false), "")
+  assert.equal(Model.hardwareKeyMismatchHint({ serial: 999, slot: 2 }, [], false), "")
+  assert.equal(Model.hardwareKeyMismatchHint({ serial: 999, slot: 2 }, detected, true), "")
   assert.equal(Model.hardwareKeySummary({ serial: 12345678, slot: 2 }), "[12345678] · Slot 2")
   assert.equal(Model.hardwareKeySummary({ serial: null, slot: 1 }), "Slot 1")
 
   assert.deepEqual(Model.nextHardwareKey(null, detected), { serial: 12345678, slot: 1 })
   assert.deepEqual(Model.nextHardwareKey({ serial: 12345678, slot: 1 }, detected), { serial: 12345678, slot: 2 })
   assert.equal(Model.nextHardwareKey({ serial: 12345678, slot: 2 }, detected), null)
+  assert.deepEqual(
+    Model.nextHardwareKey({ serial: 999, slot: 2 }, detected),
+    { serial: 12345678, slot: 2 },
+    "switching from a missing key prefers the same slot on a detected key"
+  )
   assert.equal(Model.nextHardwareKey(null, []), null)
 })
 
