@@ -34,6 +34,7 @@ test("Qt key and modifier values match Qt's enums", () => {
   assert.equal(KEYS.Down, 0x01000015)
   assert.equal(KEYS.B, "B".charCodeAt(0))
   assert.equal(KEYS.R, "R".charCodeAt(0))
+  assert.equal(KEYS.H, "H".charCodeAt(0))
   assert.equal(KEYS.T, "T".charCodeAt(0))
   assert.equal(KEYS.Y, "Y".charCodeAt(0))
   assert.equal(MODS.Control, 0x04000000)
@@ -104,9 +105,13 @@ test("form keys cover submit, field switching and the file pickers", () => {
   assert.equal(c(KEYS.K, MODS.Control), "pickKeyfile")
   assert.equal(c(KEYS.Y, MODS.Control), "cycleHardwareKey")
   assert.equal(c(KEYS.R, MODS.Control), "refreshHardwareKeys")
+  assert.equal(c(KEYS.H, MODS.Control), "toggleReveal")
+  assert.equal(c(KEYS.H, MODS.Control | MODS.Shift), "toggleReveal")
   assert.equal(c(KEYS.U, MODS.Control), "clearField")
   assert.equal(c(0x41, 0), "")
   assert.equal(c(KEYS.O, 0), "")
+  assert.equal(c(KEYS.H, 0), "")
+  assert.equal(c(KEYS.H, MODS.Shift), "")
 })
 
 test("moveSelection wraps arrows and clamps pages", () => {
